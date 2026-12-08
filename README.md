@@ -14,145 +14,176 @@ AIエージェント / LLM 出力トークン超圧縮ルール＆スキル（�
 
 ---
 
-## 実測比較（Gemini 4 Neon / 同一プロンプト）
+## 実測比較（Gemini 4 Neon / `debounce` 実装）
 
 ### 検証プロンプト
-> 次の TypeScript コードで `TypeError: Cannot read properties of undefined (reading 'name')` が出ます。原因・修正コード・再発防止策を教えてください。
->
-> ```ts
-> async function getUserName(id: string) {
->   const res = await fetch(`/api/users/${id}`);
->   const data = await res.json();
->   return data.user.name;
-> }
-> ```
+```text
+TypeScript で簡易的な `debounce` 関数を実装して、使い方と注意点を教えてください。
+```
 
 ### 実測結果
 
 | 指標 | 適用なし (OFF) | 適用あり (ON: `ultra`) | 削減率 |
 | :--- | ---: | ---: | ---: |
-| **全体文字数** | 2,726 文字 | 1,154 文字 | **-57.7%** |
-| **説明文のみ（コード除く）** | 2,191 文字 | 702 文字 | **-68.0%** |
-| **行数** | 74 行 | 32 行 | **-56.8%** |
-| **技術内容（原因・修正・予防）** | 100% | 100%（異常系テストまで網羅） | 劣化なし ✓ |
+| **全体文字数** | 3,325 文字 | 871 文字 | **-73.8%** |
+| **説明文のみ（コード除く）** | 2,019 文字 | 409 文字 | **-79.7%** |
+| **行数** | 114 行 | 31 行 | **-72.8%** |
+| **実装・注意点網羅** | 100% | 100%（`any` 回避＋6注意点全網羅） | 劣化なし ✓ |
 
-<details open>
-<summary><b>適用あり（ON: ultra / 1,154文字・32行）</b></summary>
+#### 適用あり（ON: `ultra` / 871文字・31行）
 
-> ## 原因
-> - `data.user` === `undefined`（`data.user.name` 参照時 `TypeError: Cannot read properties of undefined (reading 'name')`）
-> - 主因:
->   - `fetch` HTTP 4xx/5xx 例外非送出 × `res.ok` 未確認 ⇒ エラーJSON（`user` 欠落）通過
->   - APIレスポンス構造不一致 / `user` 欠落・`null`
->   - `res.json()` 戻り値 `any` → コンパイル時検知不能
+````markdown
+### 実装
+```ts
+export function debounce<Args extends unknown[]>(
+  fn: (...args: Args) => void,
+  waitMs: number,
+): (...args: Args) => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return (...args: Args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), waitMs);
+  };
+}
+```
+
+### 使い方
+```ts
+const onSearch = debounce((query: string) => {
+  console.log("fetch:", query);
+}, 300);
+
+onSearch("a");
+onSearch("ab"); // 300ms後 "fetch: ab" のみ実行
+```
+
+### 注意点
+- **タイマー型**: `ReturnType<typeof setTimeout>` → Browser (`number`) / Node (`NodeJS.Timeout`) 両対応
+- **`this`非保持**: アロー関数経由 → オブジェクトメソッド渡し時 `fn.bind(obj)` 必要
+- **戻り値破棄**: 遅延実行 → 戻り値必要時 `Promise` 化要
+- **未実行タイマー残留**: unmount・遷移後発火リスク → 必要時 `cancel()` 追加（`clearTimeout(timer)`）
+- **連打時無実行**: trailing edge のみ → 定期実行必要なら `throttle` 使用
+- **型制約**: `Args extends unknown[]` → `any` 回避・引数型推論維持
+````
+
+#### 適用なし（OFF / 3,325文字・114行）
+
+````markdown
+こんにちは！TypeScript での簡易的な `debounce`（デバウンス）関数の実装方法と、その使い方・注意点についてわかりやすく解説します。
+
+---
+
+### 1. TypeScript での簡易 `debounce` 実装
+
+型安全を保ちつつ、ブラウザ環境・Node.js 環境の両方で動作するように `ReturnType<typeof setTimeout>` を使ったシンプルな実装です。
+
+```ts
+export function debounce<T extends (...args: unknown[]) => void>(
+  fn: T,
+  delay: number
+): (...args: Parameters<T>) => void {
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+
+  return (...args: Parameters<T>) => {
+    if (timerId !== undefined) {
+      clearTimeout(timerId);
+    }
+
+    timerId = setTimeout(() => {
+      fn(...args);
+    }, delay);
+  };
+}
+```
+
+#### 実装のポイント
+- **`<T extends (...args: unknown[]) => void>`**: 引数を受け取る任意の関数をジェネリクスで受け取ります（※引数の型が厳密に定義された関数を渡したい場合は `any[]` を使う方が型推論が通りやすいため、実務では `(...args: any[]) => void` とすることもよくあります）。
+- **`Parameters<T>`**: 元の関数 `fn` の引数型をそのまま引き継ぐため、ラップ後の関数を呼び出す際にも型チェックや補完が効きます。
+- **`ReturnType<typeof setTimeout>`**: ブラウザ（`number`）と Node.js（`NodeJS.Timeout`）の型定義の違いを吸収できます。
+
+> **補足**: `unknown[]` だと `(query: string) => void` のような具体的な引数型を持つ関数が反変性により代入エラーになる場合があります。実用上は次のように `any[]` を使うのが一般的です。
 >
-> ## 修正コード
 > ```ts
-> type UserResponse = { user?: { name?: unknown } };
+> export function debounce<T extends (...args: any[]) => void>(
+>   fn: T,
+>   delay: number
+> ): (...args: Parameters<T>) => void {
+>   let timerId: ReturnType<typeof setTimeout> | undefined;
 >
-> async function getUserName(id: string): Promise<string> {
->   const res = await fetch(`/api/users/${encodeURIComponent(id)}`);
->   if (!res.ok) {
->     throw new Error(`HTTP ${res.status}`);
->   }
->   const data: UserResponse | null = await res.json();
->   const name = data?.user?.name;
->   if (typeof name !== "string") {
->     throw new Error("Invalid response: missing user.name");
->   }
->   return name;
-> }
-> ```
-> ※不在許容時: `Promise<string | undefined>` → `return typeof name === "string" ? name : undefined;`
->
-> ## 再発防止策
-> - `res.ok` 必須確認（共通 `fetch` ラッパー化）
-> - API境界ランタイム検証: `res.json()` → `unknown` 受け + 型ガード / スキーマ検証（`zod`・`valibot` 等）
-> - `?.` / `??` 防御参照
-> - 静的解析: `tsconfig.json`（`strict: true`）+ ESLint（`@typescript-eslint/no-unsafe-member-access`, `@typescript-eslint/no-unsafe-assignment`）
-> - 異常系テスト追加（404 / 500 / `user` 欠落 / 不正JSON）
-
-</details>
-
-<details>
-<summary><b>適用なし（OFF / 2,726文字・74行）— クリックで展開</b></summary>
-
-> ご質問ありがとうございます。ご提示いただいた TypeScript コードで発生する `TypeError: Cannot read properties of undefined (reading 'name')` の原因と修正方法、および再発防止策について分かりやすく解説いたします。
->
-> ---
->
-> ### 1. 原因
->
-> このエラーは、`data.user` の値が `undefined` であるにもかかわらず、その配下の `.name` プロパティを参照しようとしたために発生しています。
->
-> 主な要因として、以下のいずれかが考えられます。
->
-> 1. **HTTP エラーレスポンスをそのまま処理している**
->    `fetch` は 404（Not Found）や 500（Internal Server Error）などの HTTP エラーが返っても例外を投げません。そのため、エラー用の JSON（例：`{ "error": "User not found" }`）を受け取った状態で `data.user.name` にアクセスしてしまい、`data.user` が `undefined` になります。
-> 2. **API レスポンスの構造が想定と異なっている**
->    実際のレスポンスが `{ "id": "1", "name": "Taro" }` のように `user` でラップされていない場合や、該当ユーザーが存在せず `user` プロパティ自体が省略されている場合にも `data.user` は `undefined` になります。
-> 3. **`res.json()` の戻り値が `any` 型になっている**
->    標準の `Response.prototype.json()` は `Promise<any>` を返すため、TypeScript の静的型チェックが効かず、`data.user` が存在しない可能性をコンパイル時に検知できていません。
->
-> ---
->
-> ### 2. 修正コード
->
-> `res.ok` によるステータス確認、オプショナルチェイニング（`?.`）、および実行時の型チェックを組み合わせた修正例は以下の通りです。
->
-> ```ts
-> interface UserResponse {
->   user?: {
->     name?: string;
+>   return (...args: Parameters<T>) => {
+>     if (timerId !== undefined) {
+>       clearTimeout(timerId);
+>     }
+>     timerId = setTimeout(() => {
+>       fn(...args);
+>     }, delay);
 >   };
 > }
->
-> async function getUserName(id: string): Promise<string> {
->   const res = await fetch(`/api/users/${encodeURIComponent(id)}`);
->
->   // 1. HTTP ステータスが 2xx 以外の場合はエラーにする
->   if (!res.ok) {
->     throw new Error(`ユーザーの取得に失敗しました (HTTP ${res.status})`);
->   }
->
->   // 2. JSON をパースし、存在と型を実行時に確認する
->   const data: UserResponse = await res.json();
->   const name = data?.user?.name;
->
->   if (typeof name !== "string") {
->     throw new Error("レスポンスに有効なユーザー名が含まれていません");
->   }
->
->   return name;
-> }
 > ```
->
-> ※ユーザー名が取得できない場合に例外ではなくデフォルト値や `null` を返したい場合は、`throw new Error(...)` の代わりに `return null;`（戻り値の型を `Promise<string | null>` に変更）や `return data?.user?.name ?? "ゲスト";` とすることも可能です。
->
-> ---
->
-> ### 3. 再発防止策
->
-> 同様の実行時エラーを未然に防ぐため、以下の対策を取り入れることをおすすめいたします。
->
-> 1. **`fetch` の後は必ず `res.ok` を確認する**
->    `fetch` を使う際は、レスポンスボディをパースする前に必ず `if (!res.ok)` で HTTP エラーをハンドリングする習慣をつけましょう。共通のフェッチャー関数を用意しておくと漏れを防げます。
-> 2. **外部データの境界でランタイムバリデーションを行う**
->    TypeScript の型注釈はコンパイル時のみ有効であり、API から実際に返ってくるデータ構造までは保証してくれません。`Zod` や `Valibot` などのスキーマ検証ライブラリ、または型ガード関数を使って、外部 API のレスポンスを実行時に検証すると安全性が大きく高まります。
-> 3. **ESLint と `tsconfig.json` で `any` の扱いを厳格化する**
->    `tsconfig.json` で `"strict": true` を有効にし、さらに `@typescript-eslint/no-unsafe-member-access` や `@typescript-eslint/no-unsafe-assignment` などの ESLint ルールを導入することで、`res.json()` 由来の `any` 型への無防備なプロパティアクセスを事前に警告・検出できます。
-> 4. **オプショナルチェイニング（`?.`）と Null 合体演算子（`??`）を活用する**
->    欠損する可能性があるネストされたプロパティにアクセスする際は、`?.` を使って安全に参照し、値がない場合の振る舞いを明示的に定義しておくと安心です。
->
-> ---
->
-> ### まとめ
->
-> 今回のエラーは、`fetch` のエラーレスポンスや想定外の JSON 構造によって `data.user` が `undefined` になり、そのまま `.name` を参照したことが原因です。まずは `res.ok` のチェックと `data?.user?.name` のような安全な参照・型チェックを導入し、あわせてスキーマバリデーションや ESLint の活用を検討いただくと再発防止に効果的です。
->
-> もし実際の API レスポンス形式がお分かりであれば、それに合わせた具体的な型定義やバリデーションコードもご提案できますので、お気軽にお知らせください。
 
-</details>
+---
+
+### 2. 使い方
+
+代表的なユースケースとして、検索ボックスの入力イベントやウィンドウのリサイズイベントでの利用例を紹介します。
+
+```ts
+// 検索APIを呼ぶ想定の関数
+const search = (keyword: string) => {
+  console.log(`検索実行: ${keyword}`);
+};
+
+// 最後の呼び出しから 300ms 経過後に実行される関数を作成
+const debouncedSearch = debounce(search, 300);
+
+// 連続で呼び出されても、最後の "TypeScript" のみ 300ms 後に実行される
+debouncedSearch("T");
+debouncedSearch("Type");
+debouncedSearch("TypeScript");
+```
+
+DOM イベントと組み合わせる例：
+
+```ts
+const input = document.querySelector<HTMLInputElement>("#search");
+
+input?.addEventListener("input", (event) => {
+  const value = (event.target as HTMLInputElement).value;
+  debouncedSearch(value);
+});
+```
+
+---
+
+### 3. 使用時の注意点
+
+1. **戻り値は取得できない**
+   `debounce` された関数は遅延実行されるため、元の関数が戻り値を返していても呼び出し元で直接受け取ることはできません。非同期処理の結果を扱いたい場合は、コールバックや状態更新（React の `setState` など）を関数内で行ってください。
+
+2. **実行されるのは「最後の呼び出しの引数」のみ**
+   指定時間内に複数回呼ばれた場合、途中の呼び出しはすべてキャンセルされ、最後の呼び出し時の引数だけが渡されます。
+
+3. **コンポーネント破棄時のタイマー残留（メモリリークや意図しない実行）**
+   React や Vue などの UI フレームワークで使用する場合、タイマー待機中にコンポーネントがアンマウントされると、破棄後に処理が走ってしまうことがあります。必要に応じて `cancel()` メソッドを追加するか、`useEffect` のクリーンアップでタイマーを解除できるようにしておくと安全です。
+
+4. **`this` コンテキストの扱い**
+   上記のアロー関数実装では、`this` は元の呼び出し元のものが引き継がれません。クラスメソッドなど `this` に依存する関数を渡す場合は、あらかじめ `.bind(this)` するか、アロー関数でラップして渡してください。
+
+5. **`throttle` との使い分け**
+   - **`debounce`**: 連続操作が**止まってから**一定時間後に1回だけ実行（検索入力、バリデーションなど）。
+   - **`throttle`**: 連続操作中も**一定間隔ごとに**実行（スクロール位置の追従、ドラッグ操作など）。
+
+6. **要件が増えたらライブラリも検討する**
+   初回即時実行（`leading` オプション）、最大待機時間（`maxWait`）、`cancel` / `flush` などの高機能が必要になった場合は、自前実装を拡張するよりも `lodash-es`（`lodash.debounce`）などの実績あるライブラリを利用するのもおすすめです。
+
+---
+
+### まとめ
+
+簡易的な `debounce` は `setTimeout` と `clearTimeout` をクロージャで管理するだけで十数行ほどで実装でき、`Parameters<T>` を使うことで TypeScript の型安全性も維持できます。まずはシンプルな実装で用途に合うか試しつつ、キャンセル処理や `leading` 実行などが必要になったタイミングで拡張やライブラリ導入を検討してみてください。
+
+もし React 向けのカスタムフック版（`useDebounce`）や `cancel()` 付き実装も必要でしたら、お気軽にお知らせください！
+````
 
 ---
 
