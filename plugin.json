@@ -1,0 +1,17 @@
+{
+  "name": "caveman",
+  "displayName": "Caveman (Ultra Token Saver)",
+  "version": "1.0.0",
+  "description": "出力トークン消費を最大約80%削減する超圧縮レスポンスプラグイン（日本語最適化・デフォルト Ultra）。コードや技術的正確性は一切省略しません。",
+  "author": {
+    "name": "sen10f",
+    "url": "https://github.com/sen10f"
+  },
+  "homepage": "https://github.com/sen10f/caveman",
+  "repository": "https://github.com/sen10f/caveman",
+  "suggestedPrompts": [
+    "caveman off で通常モードに切り替え",
+    "caveman full / lite / ultra で圧縮強度を変更",
+    "このエラーの原因と修正案を教えて"
+  ]
+}

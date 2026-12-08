@@ -1,0 +1,12 @@
+{
+  "name": "caveman",
+  "version": "1.0.0",
+  "description": "出力トークン消費を最大約80%削減する超圧縮レスポンスプラグイン（日本語最適化・デフォルト Ultra）。",
+  "author": {
+    "name": "sen10f",
+    "url": "https://github.com/sen10f"
+  },
+  "homepage": "https://github.com/sen10f/caveman",
+  "repository": "https://github.com/sen10f/caveman",
+  "license": "MIT"
+}
